@@ -1,0 +1,60 @@
+name: Android arm64
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION, termux.patch, build.sh, LICENSE, .github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: nttld/setup-ndk@v1.6.0
+        with:
+          ndk-version: r27c
+      - name: Bootstrap Blood and cross-compile for Android
+        run: bash build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blood-android-arm64
+          path: dist/
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: blood-android-arm64
+      - name: Stage release for device testing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          sha256sum -c SHA256SUMS.txt
+          tag=$(tar -xJOf blood-*-android-arm64.tar.xz blood/VERSION)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; leaving it unchanged."
+            exit 0
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" \
+            --title "Blood $tag for Termux (arm64)" \
+            --notes "Built from https://github.com/anomalyco/blood/releases/tag/$tag with the Termux changes in $GITHUB_SHA. See the README for setup." \
+            blood-*-android-arm64.tar.xz SHA256SUMS.txt

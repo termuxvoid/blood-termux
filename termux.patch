@@ -1,0 +1,423 @@
+diff --git a/compiler/dev/worker.blood b/compiler/dev/worker.blood
+index d056d6678410ded04d49084912e38fd1cdd7864a..68a88828d7f64cad9326ff3b7f9f55e7b90ef544 100644
+--- a/compiler/dev/worker.blood
++++ b/compiler/dev/worker.blood
+@@ -129,17 +129,19 @@ pub fn ensure_private_dir(dir: str) -> str needs { std.os.Libc } fails { Fallbac
+     dir.clone()
+ }
+ 
+-/// Resolve `/tmp/$prefix-$uid` (`windows_worker_dir_path` on Windows) without creating or
++/// Resolve the private worker path under the startup temporary directory without creating or
+ /// checking the directory.
+ pub fn private_worker_dir_path(prefix: str) -> str fails { Fallback } {
+     if std.os.target_os() == 2 { return windows_worker_dir_path(prefix)? }
+     if std.os.target_os() > 1 { fail Fallback { reason: "POSIX worker directory required" } }
+     if !is_safe_leaf_part(prefix) { fail Fallback { reason: "worker directory prefix is invalid" } }
+     let uid = checked_worker_uid()?
+-    "/tmp/$prefix-$uid"
++    let root = provide { std.sys.Env.Snapshot } { std.sys.temp_dir() }
++    if !root.starts_with("/") { fail Fallback { reason: "worker temp directory must be absolute" } }
++    std.path.join(root, "$prefix-$uid")
+ }
+ 
+-/// Ensure `/tmp/$prefix-$uid` exists as a private `0700` directory owned by the current UID
++/// Ensure the worker directory exists as a private `0700` directory owned by the current UID
+ /// (`windows_worker_dir_path` on Windows).
+ pub fn private_worker_dir(prefix: str) -> str needs { std.os.Libc } fails { Fallback } {
+     ensure_private_dir(private_worker_dir_path(prefix)?)?
+diff --git a/compiler/dev_x64/arena.blood b/compiler/dev_x64/arena.blood
+index 38da353916bb2f14ee2553f77efe143203836dcf..75380be1daf810c6b6260ea5c3cc7ba25935aa24 100644
+--- a/compiler/dev_x64/arena.blood
++++ b/compiler/dev_x64/arena.blood
+@@ -19,7 +19,6 @@ priv extern service JitSys {
+     fn unmap(addr: u64, len: u64) -> i32 = "munmap";
+     fn protect(addr: u64, len: u64, prot: i32) -> i32 = "mprotect";
+     fn advise(addr: u64, len: u64, advice: i32) -> i32 = "madvise";
+-    fn backing(name: str, flags: u32) -> i32 fails { std.os.Errno } = "memfd_create";
+     fn resize(fd: i32, len: i64) -> i32 = "ftruncate";
+     fn close(fd: i32) -> i32 = "close";
+     fn dup3(oldfd: i32, newfd: i32, flags: i32) -> i32 fails { std.os.Errno } = "dup3";
+@@ -70,16 +69,7 @@ priv struct StagedImports {
+ }
+ 
+ fn memfd() -> i32 needs { JitSys } fails { blood.dev.Fallback } {
+-    if !std.os.linux() { fail decline("memfd requires Linux") }
+-    // MFD_CLOEXEC | MFD_EXEC. Older kernels reject the second flag.
+-    match (try JitSys.backing("blood-dev", MFD_CLOEXEC | MFD_EXEC)) {
+-        .Ok(fd) => fd
+-        .Err(e) => {
+-            if e.code != std.os.EINVAL { fail decline("memfd_create: ${e.code}") }
+-            try { JitSys.backing("blood-dev", MFD_CLOEXEC)? }
+-            catch { std.os.Errno { code } => fail decline("memfd_create: $code") }
+-        }
+-    }
++    fail decline("x86-64 JIT unavailable on Android arm64")
+ }
+ 
+ fn open_arena(runtime: u64) -> Arena fails { blood.dev.Fallback } {
+diff --git a/compiler/drive/std_sysroot/seal.blood b/compiler/drive/std_sysroot/seal.blood
+index fd30f0e68cf04ba976446a9d71b3837a8fe4f5b5..f34e0e3351bc0cf674501848ea6c3abdd7ee2b3f 100644
+--- a/compiler/drive/std_sysroot/seal.blood
++++ b/compiler/drive/std_sysroot/seal.blood
+@@ -330,12 +330,7 @@ priv fn k2_std_work_base_for(orig_id: Option<std.sys.FileId>) -> Option<str> nee
+         }
+         return k2_std_pick_work_base(["/tmp"], orig_id)
+     }
+-    let tmp: str = provide { std.sys.SystemEnv } { std.sys.Env.var("TMPDIR") } ?? ""
+-    if tmp != "" {
+-        k2_std_pick_work_base([tmp, "/tmp"], orig_id)
+-    } else {
+-        k2_std_pick_work_base(["/tmp"], orig_id)
+-    }
++    k2_std_pick_work_base([blood.drive_core.host_temp_dir()], orig_id)
+ }
+ 
+ /// Copy and sync a file: `.None` creates `0o600` (no `fchmod`); `.Some(m)` creates `m` and runs
+diff --git a/compiler/drive_core/host.blood b/compiler/drive_core/host.blood
+index a751930a068d1cc5e61a66a1bb2b9f7a58c22048..85acdcd0d8e0d5176f1ec1c99c5d26913aabb66b 100644
+--- a/compiler/drive_core/host.blood
++++ b/compiler/drive_core/host.blood
+@@ -125,6 +125,8 @@ pub fn host_target_of(cpu: std.os.CpuArch, os: std.os.Os) -> Target {
+ pub fn physical_host_target() -> Target {
+     let os = std.os.target()
+     let cpu = if os is .Windows { windows_host_cpu() } else { std.os.host_cpu() }
++    // This distribution builds the driver exclusively for Termux on arm64.
++    if os is .Linux && cpu is .Aarch64 { return ANDROID_ARM64 }
+     host_target_of(cpu, os)
+ }
+ 
+diff --git a/compiler/drive_core/host_path.blood b/compiler/drive_core/host_path.blood
+index 1bac3c79e7ea6e78a6be8ab50f306393ca8bf686..ecd6d157a25d921b7469dc26a7659378579aec39 100644
+--- a/compiler/drive_core/host_path.blood
++++ b/compiler/drive_core/host_path.blood
+@@ -332,7 +332,7 @@ pub fn host_temp_dir() -> str needs { std.os.Libc } {
+             user_profile: env_text("USERPROFILE"),
+         }, PathStyle.Windows)
+     } else {
+-        host_temp_dir_for(HostTempEnv { tmpdir: env_text("TMPDIR") }, PathStyle.Posix)
++        provide { std.sys.SystemEnv } { std.sys.temp_dir() }
+     }
+ }
+ 
+diff --git a/compiler/drive_core/jobserver.blood b/compiler/drive_core/jobserver.blood
+index f785569739d5528d545574c65a39c9c45bcc4209..7af6c138f5f68996637f1934e8b59e4918eee55a 100644
+--- a/compiler/drive_core/jobserver.blood
++++ b/compiler/drive_core/jobserver.blood
+@@ -564,7 +564,9 @@ pub fn jobserver_open(gib_per_worker: u64) -> JobPool needs { std.os.Libc } {
+         }
+     }
+     let leaf = "blood-jobserver-${uid.to_u64()}"
+-    match js_open_private_leaf("/tmp", leaf, uid, false) {
++    let tmp = host_temp_dir()
++    if !tmp.starts_with("/") || js_has_dot_or_nul(tmp) { return js_inactive() }
++    match js_open_private_leaf(tmp, leaf, uid, false) {
+         .Some(raw) => JobPool { dir_fd: raw, cap, active: true }
+         .None => js_inactive()
+     }
+diff --git a/compiler/drive_core/toolchain/android_ndk.blood b/compiler/drive_core/toolchain/android_ndk.blood
+index 1271fa84db068f05f51c515902f344cae2fa730e..08583331ffd81684d4f52f5d6951f05b3fe81c4f 100644
+--- a/compiler/drive_core/toolchain/android_ndk.blood
++++ b/compiler/drive_core/toolchain/android_ndk.blood
+@@ -165,6 +165,7 @@ priv fn android_ndk_clang_with(os: std.os.Os, ndk_roots: Vec<str>, sdk_roots: Ve
+ /// `NDK_HOME` first, then the newest complete version under `<sdk>/ndk` for `ANDROID_HOME`,
+ /// `ANDROID_SDK_ROOT`, and the host OS's default SDK directory.
+ pub fn android_ndk_clang() -> Option<str> needs { std.os.Libc } {
++    if physical_host_target().is_android() { return link_on_path("clang") }
+     let os = std.os.target()
+     let sdk_roots: Vec<str> = [env_text("ANDROID_HOME"), env_text("ANDROID_SDK_ROOT")]
+     if android_ndk_default_sdk_root(os, env_text("HOME"), env_text("LOCALAPPDATA")) is Option.Some(def_sdk) {
+diff --git a/compiler/drive_core/toolchain/manage.blood b/compiler/drive_core/toolchain/manage.blood
+index 0351e3419dbad74d37cb3ee4d15b36a28459192d..e42f51f2757c05ffa60a2878a2bf590d3ee7bef8 100644
+--- a/compiler/drive_core/toolchain/manage.blood
++++ b/compiler/drive_core/toolchain/manage.blood
+@@ -72,6 +72,9 @@ pub fn toolchain_release_repo() -> Result<str, str> needs { std.os.Libc } {
+ /// `.blood-proof-mtimes` metadata restored by `tools/install/install.ps1`, so Windows returns an explicit
+ /// error pointing there rather than extracting without proof timestamps.
+ pub fn toolchain_host_platform() -> Result<str, str> {
++    if physical_host_target().is_android() {
++        return .Err("Install the Android build from termuxvoid/blood-termux.")
++    }
+     let os = std.os.target()
+     let cpu = if os is .Windows { Option.Some(windows_host_cpu()) } else { std.os.host_arch_raw() }
+     toolchain_host_platform_for(os, cpu)
+diff --git a/compiler/drive_core/toolchain/update.blood b/compiler/drive_core/toolchain/update.blood
+index 2114d8a8fc0f7819b414b982d136d674fe48f5b6..b4d21aef8ad4e61a21473805d1c3eb3cdd30ff1d 100644
+--- a/compiler/drive_core/toolchain/update.blood
++++ b/compiler/drive_core/toolchain/update.blood
+@@ -989,6 +989,9 @@ priv fn update_handle_body(
+ 
+ /// Execute blood update [--check] [--offline] for the running compiler process.
+ pub fn toolchain_update_exec(check_only: bool, offline: bool) -> (str, u8) needs { std.os.Libc } {
++    if physical_host_target().is_android() {
++        return ("Use termuxvoid/blood-termux releases to update Blood on Android.\n", 1)
++    }
+     let os = std.os.target()
+     let cpu = if os is .Windows { Option.Some(windows_host_cpu()) } else { std.os.host_arch_raw() }
+     let cwd = call_cwd() ?? "."
+diff --git a/compiler/emit/libllvm/load.blood b/compiler/emit/libllvm/load.blood
+index c138c7f4c9c22e1f3da34f01415a4e4cd6c5934a..1585fdf6f5077ce10a5153ff4dbfdd1b3c82e22e 100644
+--- a/compiler/emit/libllvm/load.blood
++++ b/compiler/emit/libllvm/load.blood
+@@ -268,7 +268,10 @@ pub fn libllvm_load() -> Llvm needs { std.os.Libc } fails { LlvmFault } {
+         if won { break }
+         continue(spins)
+     }
+-    let attempt = if std.os.target() == std.os.Os.Windows {
++    // Bionic has no dlinfo(RTLD_DI_LINKMAP). Refuse before loading an unverifiable image.
++    let attempt = if std.os.linux() {
++        LibllvmOpenAttempt.FailedClean { err: LlvmFault { msg: "Use external Clang on Android" } }
++    } else if std.os.target() == std.os.Os.Windows {
+         libllvm_win_open_first(path)
+     } else {
+         libllvm_posix_open_first(path)
+diff --git a/std/os/fd.blood b/std/os/fd.blood
+index 666ed573e2db1a63825caf7007bc28a33faab943..12c478e4c7f1755ba589c7f5ff72a46f01a3c30e 100644
+--- a/std/os/fd.blood
++++ b/std/os/fd.blood
+@@ -139,6 +139,7 @@ priv fn reject_nul(s: str) fails { std.os.Errno } {
+ 
+ /// `open(2)` over `path`, rejecting embedded NUL, retrying `EINTR`, and forcing `O_CLOEXEC`.
+ priv fn open_raw(path: str, flags: i32, mode: u32) -> i32 fails { std.os.Errno } {
++    if std.os.linux() { return openat_raw(std.os.AT_FDCWD, path, flags, mode)? }
+     reject_nul(path)?
+     if std.os.target() is .Windows {
+         return std.rt.win_open(path, flags, mode)?
+diff --git a/std/os/fd/cpath.blood b/std/os/fd/cpath.blood
+index 8c7ae349c4db96c7db263f77c962644200059326..d2f5d0a64c0588416995d19eeeff0b45affd453b 100644
+--- a/std/os/fd/cpath.blood
++++ b/std/os/fd/cpath.blood
+@@ -107,7 +107,19 @@ priv fn std.os.openat_cpath_raw(raw_dir: i32, p: RawCPath, flags: i32, mode: u32
+     provide { std.os.FdAtSys } {
+         retry_openat_creat(std.os.target(), open_flags, { =>
+             try std.os.FdAtSys.openat_cpath(raw_dir, p, open_flags, mode)
+-        })?
++        }) catch {
++            std.os.Errno { code } => {
++                // Android permits traversal of /data but denies directory reads.
++                let dir = std.os.o_directory()
++                let allowed = dir | std.os.O_CLOEXEC | std.os.o_nofollow() | std.os.O_NONBLOCK
++                if code != std.os.EACCES || !std.os.linux() || (flags & dir) == 0 || (flags & allowed) != flags {
++                    fail std.os.Errno { code }
++                }
++                retry_eintr<i32>({ =>
++                    try std.os.FdAtSys.openat_cpath(raw_dir, p, open_flags | LINUX_O_PATH, 0)
++                })?
++            }
++        }
+     }
+ }
+ 
+diff --git a/std/os/fd/dir.blood b/std/os/fd/dir.blood
+index f4500067dd5bcafac527a16585aaa8f6c79772f5..49cd3244e4f6f29f3be230cbe7f627be01c76a5d 100644
+--- a/std/os/fd/dir.blood
++++ b/std/os/fd/dir.blood
+@@ -527,7 +527,9 @@ pub fn std.os.BorrowedDirFd.access_bytes(dir: std.os.BorrowedDirFd, rel: [u8], m
+     let raw_dir: i32 = dir.raw_fd()
+     try {
+         with_cpath_bytes<bool>(rel, |p: RawCPath| -> bool {
+-            let _ = faccessat_cpath_raw(raw_dir, p, mode, std.os.AT_EACCESS)?
++            // Bionic rejects AT_EACCESS. Termux app processes run with matching real/effective IDs.
++            let flags = if std.os.linux() { 0i32 } else { std.os.AT_EACCESS }
++            let _ = faccessat_cpath_raw(raw_dir, p, mode, flags)?
+             true
+         })?
+     } catch { std.os.Errno { .. } => false }
+diff --git a/std/perf.blood b/std/perf.blood
+index ffbe0b708cc1994e19e2c7cf25db1005acc6e18f..5030564e848ea272315e0a4653079eb0ad9fecae 100644
+--- a/std/perf.blood
++++ b/std/perf.blood
+@@ -250,7 +250,7 @@ priv shareable extern service PerfSys {
+     priv fn read_proc_status(fd: i32, mut buf: ProcStatusBuf, len: u64) -> i64 fails { std.os.Errno } = "read";
+     priv fn close_fd(fd: i32) -> i32 = "close";
+     priv fn getrusage(who: i32, mut out: CRusage) -> i32 = "getrusage";
+-    priv fn getloadavg(mut out: CLoadAvg, nelem: i32) -> i32 = "getloadavg";
++    @indirect priv fn read_load(address: u64, mut out: CLoadAvg, nelem: i32) -> i32;
+     priv fn getpagesize() -> i32 = "getpagesize";
+     priv fn dlsym(handle: u64, name: str) -> u64 = "dlsym";
+     priv fn mmap(hint: u64, bytes: u64, prot: i32, flags: i32, fd: i32, off: u64) -> u64 = "mmap";
+@@ -619,7 +619,12 @@ pub fn std.perf.host_loadavg_1m() -> Option<f64> needs { std.os.Libc } {
+         return .None
+     }
+     let buf: CLoadAvg = CLoadAvg { vals: [0.0, 0.0, 0.0] }
+-    let n: i32 = provide { PerfSys } { PerfSys.getloadavg(mut buf, 1i32) }
++    // Android added getloadavg in API 29.
++    let n: i32 = provide { PerfSys } {
++        let address = PerfSys.dlsym(0, "getloadavg")
++        if address == 0 { return .None }
++        PerfSys.read_load(address, mut buf, 1)
++    }
+     if n < 1i32 { return .None }
+     let v: f64 = buf.vals[0]
+     if !(v >= 0.0) || v == 1.0 / 0.0 { return .None }
+diff --git a/std/sys/fs/os.blood b/std/sys/fs/os.blood
+index 3ff727002341a6d9481d0b094276fb153c60d347..5abbe8c30a1ff7ff678a26d26a7df12108ca7eab 100644
+--- a/std/sys/fs/os.blood
++++ b/std/sys/fs/os.blood
+@@ -23,10 +23,6 @@ pub shareable extern service std.sys.FsSys {
+     /// a path): the clone shares the source's bytes copy-on-write and copies its mode. `dst` must
+     /// not exist (`EEXIST`), and `src_fd` is left open. `0` on success.
+     @target(os = "macos") fn fclonefileat(src_fd: i32, dst_dirfd: i32, dst: str, flags: u32) -> i32 fails { std.os.Errno } = "fclonefileat";
+-    /// Copies up to `len` bytes from `fd_in` to `fd_out` in the kernel, advancing `off_in` and
+-    /// `off_out` rather than either descriptor's own offset: how many bytes it moved, `0` at end
+-    /// of file.
+-    @target(os = "linux") fn copy_file_range(fd_in: i32, mut off_in: i64, fd_out: i32, mut off_out: i64, len: u64, flags: u32) -> i64 fails { std.os.Errno } = "copy_file_range";
+     /// Reserves disk space for `[offset, offset + len)` on Linux, returning `0` on success or
+     /// a positive POSIX error code directly (never `-1` + `errno`).
+     @target(os = "linux") fn posix_fallocate(fd: i32, offset: i64, len: i64) -> i32 = "posix_fallocate";
+@@ -148,6 +144,9 @@ pub fn std.os.unlink_quiet(path: str) needs { std.os.Libc } {
+ /// Opens `path` with `open` `flags` (`O_*`), creating it with permission bits `mode` when
+ /// `flags` has `O_CREAT`. The descriptor is close-on-exec.
+ pub fn std.os.open(path: str, flags: i32, mode: u32) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
++    if std.os.linux() && (flags & std.os.o_directory()) != 0 {
++        return std.os.open_bytes(path, flags, mode)?
++    }
+     if std.os.target() is .Windows {
+         return std.os.from_raw(std.rt.win_open(path, flags, mode)?)
+     };
+@@ -1260,7 +1259,7 @@ priv enum SparseSpanMode {
+     PreadPwrite,
+ }
+ 
+-/// One `EINTR`-retrying Linux `copy_file_range(2)` call advancing `off_in` and `off_out`.
++/// Use the streaming and sparse pread/pwrite paths on Android. Bionic API 28 lacks copy_file_range.
+ priv fn copy_file_range_once(
+     raw_in: i32,
+     mut off_in: i64,
+@@ -1268,17 +1267,7 @@ priv fn copy_file_range_once(
+     mut off_out: i64,
+     len: u64,
+ ) -> u64 needs { std.os.Libc } fails { std.os.Errno } {
+-    if std.os.linux() {
+-        provide { std.sys.FsSys } {
+-            retry_eintr<i64>({ =>
+-                try std.sys.FsSys.copy_file_range(
+-                    raw_in, mut off_in, raw_out, mut off_out, len, 0,
+-                )
+-            })?.to_u64()
+-        }
+-    } else {
+-        fail std.os.Errno { code: std.os.ENOSYS }
+-    }
++    fail std.os.Errno { code: std.os.ENOSYS }
+ }
+ 
+ /// Returns `st`'s logical size on Linux when fewer 512-byte blocks are allocated than `st_size`
+diff --git a/std/sys/host/dirs.blood b/std/sys/host/dirs.blood
+index 5eb1ea2b6dd821fe5f888c65906de77ec1de52d9..837d54b7833cbc65a9c61e5499f4b3f31f6feaf8 100644
+--- a/std/sys/host/dirs.blood
++++ b/std/sys/host/dirs.blood
+@@ -98,7 +98,11 @@ pub fn std.sys.state_dir() -> std.Option<str> needs { std.sys.Env } {
+ pub fn std.sys.temp_dir_for(flavor: std.path.PathFlavor) -> str needs { std.sys.Env } {
+     match flavor {
+         .Posix => {
+-            let raw = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
++            let fallback: str = match std.sys.Env.var_non_empty("PREFIX") {
++                .Some(prefix) => std.path.join(prefix, "tmp"),
++                .None => "/tmp",
++            }
++            let raw = std.sys.Env.var_non_empty("TMPDIR") ?? fallback
+             std.path.temp_base_of_in(.Posix, raw)
+         },
+         .Windows => {
+diff --git a/std/sys/process.blood b/std/sys/process.blood
+index fdcea253adaefe1aca2259362e3e510c8b354200..55592e14961e65037172aeb90216dba5232c177a 100644
+--- a/std/sys/process.blood
++++ b/std/sys/process.blood
+@@ -1404,7 +1404,7 @@ pub fn std.sys.which(prog: str, mode: std.sys.WhichMode) -> Option<str> needs {
+ }
+ 
+ /// Builds a shell command for `script` under `flavor`:
+-/// - POSIX: `/bin/sh -c -- <script>`.
++/// - Android: `/system/bin/sh -c -- <script>`.
+ /// - Windows: fully-qualified `%ComSpec%` (falling back to fully-qualified
+ ///   `%SystemRoot%\System32\cmd.exe`, else `C:\Windows\System32\cmd.exe`) invoked via
+ ///   [[std.sys.Command.win_shell]] (`/d /s /c "<script>"`). Relative `ComSpec`/`SystemRoot`
+@@ -1412,7 +1412,7 @@ pub fn std.sys.which(prog: str, mode: std.sys.WhichMode) -> Option<str> needs {
+ pub fn std.sys.shell_command_for(flavor: std.path.PathFlavor, script: str) -> std.sys.Command needs { std.sys.Env } {
+     match flavor {
+         std.path.PathFlavor.Posix => {
+-            let cmd: std.sys.Command = std.sys.command("/bin/sh");
++            let cmd: std.sys.Command = std.sys.command("/system/bin/sh");
+             std.sys.arg(mut cmd, "-c");
+             std.sys.arg(mut cmd, "--")
+             std.sys.arg(mut cmd, script);
+@@ -1448,7 +1448,7 @@ pub fn std.sys.shell_command(script: str) -> std.sys.Command needs { std.sys.Env
+ 
+ /// Builds a raw-byte shell command for `script` under `flavor`, rejecting embedded NUL bytes with
+ /// `IoKind.Invalid`:
+-/// - POSIX: `["/bin/sh", "-c", "--", script]`, preserving non-UTF-8 bytes verbatim.
++/// - Android: `["/system/bin/sh", "-c", "--", script]`, preserving non-UTF-8 bytes verbatim.
+ /// - Windows: decodes `script` as UTF-8 (failing `IoKind.Invalid` on ill-formed UTF-8) and mirrors
+ ///   [[std.sys.shell_command_for]], carrying the verbatim `/d /s /c "<script>"` tail in
+ ///   `raw_win_args`.
+@@ -1461,7 +1461,7 @@ pub fn std.sys.raw_shell_command_for(flavor: std.path.PathFlavor, script: [u8])
+     match flavor {
+         std.path.PathFlavor.Posix => {
+             let argv: Vec<std.bytes.Bytes> = Vec.with_capacity(4u64);
+-            argv.push(raw_bytes_of_str("/bin/sh"));
++            argv.push(raw_bytes_of_str("/system/bin/sh"));
+             argv.push(raw_bytes_of_str("-c"));
+             argv.push(raw_bytes_of_str("--"));
+             argv.push(raw_bytes_of_slice(script));
+diff --git a/std/sys/tls_roots.blood b/std/sys/tls_roots.blood
+index ba09edacfb36ed58b9d0aa931440c246f5cf620b..37d93129a11ec325eb61c8f8a5f280173748f939 100644
+--- a/std/sys/tls_roots.blood
++++ b/std/sys/tls_roots.blood
+@@ -49,7 +49,7 @@ priv const POSIX_TLS_ROOT_PATHS: [str; 7] = [
+     "/usr/local/share/certs/ca-root-nss.crt",
+ ];
+ 
+-/// Android system CA certificate directories, tried after `POSIX_TLS_ROOT_PATHS`: Android 14+
++/// Android system CA certificate directories, tried after POSIX bundles: Android 14+
+ /// Conscrypt APEX first, then the legacy system `cacerts` directory.
+ priv const POSIX_TLS_ROOT_DIRS: [str; 2] = [
+     "/apex/com.android.conscrypt/cacerts",
+@@ -143,9 +143,10 @@ priv fn posix_tls_roots_dir(dir: str, mut pem: std.bytes.Bytes) -> bool needs {
+     posix_tls_roots_dir_with_limits(dir, MAX_TLS_ROOT_DIR_FILES, MAX_TLS_ROOT_DIR_BYTES, mut pem)?
+ }
+ 
+-/// Probes `POSIX_TLS_ROOT_PATHS` in order through `std.sys.Fs` and returns the first readable
+-/// non-empty PEM bundle, then falls back to `POSIX_TLS_ROOT_DIRS` (up to `MAX_TLS_ROOT_DIR_FILES`
+-/// entries and `MAX_TLS_ROOT_DIR_BYTES` total bytes per directory in sorted name order).
++/// Probes Termux's CA bundle and `POSIX_TLS_ROOT_PATHS` in order through `std.sys.Fs` and returns
++/// the first readable non-empty PEM bundle, then falls back to `POSIX_TLS_ROOT_DIRS` (up to
++/// `MAX_TLS_ROOT_DIR_FILES` entries and `MAX_TLS_ROOT_DIR_BYTES` total bytes per directory in
++/// sorted name order).
+ /// Fails closed immediately on any non-absence error while reading a candidate directory so a
+ /// failing higher-priority directory (such as Android 14+ Conscrypt APEX) cannot downgrade to a
+ /// lower-priority one (such as `/system/etc/security/cacerts`). If every candidate is absent or
+@@ -156,6 +157,23 @@ priv fn posix_tls_roots() -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sy
+     let has_first_err: bool = false
+     let first_kind: std.sys.IoKind = std.sys.IoKind.NotFound
+     let first_path: str = ""
++    let prefix = provide { std.sys.Env.Snapshot } { std.sys.Env.var_non_empty("PREFIX") }
++    if prefix is .Some(root) && root.starts_with("/") {
++        let ok: bool = try {
++            std.sys.Fs.read_into(std.path.join(root, "etc/tls/cert.pem"), mut pem)?
++            pem.len() > 0
++        } catch {
++            std.sys.IoError { kind, path } => {
++                if !has_first_err && !tls_roots_is_absent(kind) {
++                    has_first_err = true
++                    first_kind = kind
++                    first_path = path.clone()
++                }
++                false
++            },
++        }
++        if ok { return pem }
++    }
+     for i in 0u64..POSIX_TLS_ROOT_PATHS.len {
+         pem.clear()
+         let ok: bool = try {
+@@ -202,8 +220,8 @@ priv fn posix_tls_roots() -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sy
+ 
+ /// Machine TLS trust roots: Keychain trust settings via the `std`-private `darwin_system_trust_roots`
+ /// on macOS, CryptoAPI `"ROOT"` store via `std.sys.win_system_trust_roots` on Windows, and on other
+-/// POSIX hosts the first readable non-empty file in `POSIX_TLS_ROOT_PATHS`, falling back to
+-/// `POSIX_TLS_ROOT_DIRS` (Android system CA directories).
++/// POSIX hosts the Termux CA bundle, then the first readable non-empty file in
++/// `POSIX_TLS_ROOT_PATHS`, falling back to `POSIX_TLS_ROOT_DIRS` (Android system CA directories).
+ ///
+ /// `SSL_CERT_FILE` / `SSL_CERT_DIR` are intentionally not read here because `std.sys.EnvSys` is
+ /// non-`shareable` and `std.sys.TlsRoots.Live` runs inside `fork` workers. Callers needing an
