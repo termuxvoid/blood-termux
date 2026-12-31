@@ -33,7 +33,8 @@ The patch in `termux.patch` is written specifically for this build:
 ## Install
 
 Once a release is published, the TermuxVoid package installs the archive to
-`$PREFIX/opt/blood` and creates `$PREFIX/bin/blood`:
+`$PREFIX/opt/blood`, seals the std-store beside the binary, and symlinks
+`$PREFIX/bin/blood` to `$PREFIX/opt/blood/bin/blood` without changing any environment variables:
 
 ```bash
 pkg install blood
@@ -47,14 +48,12 @@ About 500 MB free storage is recommended for the compiler and sealed std-store.
 
 ```bash
 tar -xJf blood-v0.0.28-android-arm64.tar.xz
-export BLOOD_CC="$PREFIX/bin/clang"
-(cd blood/share/std-src && ../bin/blood build --std-store "$OLDPWD/blood/std-store")
-export BLOOD_STD_STORE="$PWD/blood/std-store"
-export PATH="$PWD/blood/bin:$PATH"
-blood --version
+(cd blood/share/std-src && ../../bin/blood build --std-store ../../bin/std-store)
+./blood/bin/blood --version
 ```
 
-The package recipe performs the std-store seal step during install.
+The binary finds `std-store` beside itself and `clang` on `PATH`; `BLOOD_STD_STORE` and
+`BLOOD_CC` remain optional overrides. The package recipe performs the seal step during install.
 
 ## Build from source
 

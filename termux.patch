@@ -55,6 +55,18 @@ index 38da353916bb2f14ee2553f77efe143203836dcf..75380be1daf810c6b6260ea5c3cc7ba2
  }
  
  fn open_arena(runtime: u64) -> Arena fails { blood.dev.Fallback } {
+diff --git a/compiler/drive/cli/run.blood b/compiler/drive/cli/run.blood
+index 8f453a20db170bbeb47b5adaedc28a4020b9847a..083d8c46acb237b011c8b9639d1bb97b94e32dc5 100644
+--- a/compiler/drive/cli/run.blood
++++ b/compiler/drive/cli/run.blood
+@@ -1403,6 +1403,7 @@ priv fn run_link_fallback_errno(code: i32) -> bool {
+         || code == std.os.EPERM
+         || code == std.os.ENOSYS
+         || code == std.os.ENOTSUP
++        || (blood.drive_core.physical_host_target().is_android() && code == std.os.EACCES)
+         || (!(std.os.target() is .Windows) && (code == RUN_ERRNO_EMLINK || code == std.rt.TH_EOPNOTSUPP))
+ }
+ 
 diff --git a/compiler/drive/std_sysroot/seal.blood b/compiler/drive/std_sysroot/seal.blood
 index fd30f0e68cf04ba976446a9d71b3837a8fe4f5b5..f34e0e3351bc0cf674501848ea6c3abdd7ee2b3f 100644
 --- a/compiler/drive/std_sysroot/seal.blood
