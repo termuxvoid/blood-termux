@@ -1,3 +1,5 @@
+[![Blood](https://raw.githubusercontent.com/anomalyco/blood/dev/docs/assets/blood.svg)](https://blood-lang.org/)
+
 # Blood for Termux
 
 Native Android/Termux build of the [Blood](https://github.com/anomalyco/blood) compiler
