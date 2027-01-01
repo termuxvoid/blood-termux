@@ -1,8 +1,8 @@
 diff --git a/compiler/dev/worker.blood b/compiler/dev/worker.blood
-index d056d6678410ded04d49084912e38fd1cdd7864a..68a88828d7f64cad9326ff3b7f9f55e7b90ef544 100644
+index 1048e0f69b4d645161391572ee713b186741926b..2b4df545e10c55e904440330174bd686f8224f5a 100644
 --- a/compiler/dev/worker.blood
 +++ b/compiler/dev/worker.blood
-@@ -129,17 +129,19 @@ pub fn ensure_private_dir(dir: str) -> str needs { std.os.Libc } fails { Fallbac
+@@ -133,7 +133,7 @@ pub fn ensure_private_dir(dir: str) -> str needs { std.os.Libc } fails { Fallbac
      dir.clone()
  }
  
@@ -11,7 +11,8 @@ index d056d6678410ded04d49084912e38fd1cdd7864a..68a88828d7f64cad9326ff3b7f9f55e7
  /// checking the directory.
  pub fn private_worker_dir_path(prefix: str) -> str fails { Fallback } {
      if std.os.target_os() == 2 { return windows_worker_dir_path(prefix)? }
-     if std.os.target_os() > 1 { fail Fallback { reason: "POSIX worker directory required" } }
+@@ -142,10 +142,12 @@ pub fn private_worker_dir_path(prefix: str) -> str fails { Fallback } {
+     }
      if !is_safe_leaf_part(prefix) { fail Fallback { reason: "worker directory prefix is invalid" } }
      let uid = checked_worker_uid()?
 -    "/tmp/$prefix-$uid"
@@ -56,10 +57,10 @@ index 38da353916bb2f14ee2553f77efe143203836dcf..75380be1daf810c6b6260ea5c3cc7ba2
  
  fn open_arena(runtime: u64) -> Arena fails { blood.dev.Fallback } {
 diff --git a/compiler/drive/cli/run.blood b/compiler/drive/cli/run.blood
-index 8f453a20db170bbeb47b5adaedc28a4020b9847a..083d8c46acb237b011c8b9639d1bb97b94e32dc5 100644
+index 2bf14fb35592149ae16e03a3b66a136b0b7597fc..6dcb9ffd53eba6fdfd281d99536e073a85a37c7a 100644
 --- a/compiler/drive/cli/run.blood
 +++ b/compiler/drive/cli/run.blood
-@@ -1403,6 +1403,7 @@ priv fn run_link_fallback_errno(code: i32) -> bool {
+@@ -1463,6 +1463,7 @@ priv fn run_link_fallback_errno(code: i32) -> bool {
          || code == std.os.EPERM
          || code == std.os.ENOSYS
          || code == std.os.ENOTSUP
@@ -112,7 +113,7 @@ index 1bac3c79e7ea6e78a6be8ab50f306393ca8bf686..ecd6d157a25d921b7469dc26a7659378
  }
  
 diff --git a/compiler/drive_core/jobserver.blood b/compiler/drive_core/jobserver.blood
-index f785569739d5528d545574c65a39c9c45bcc4209..7af6c138f5f68996637f1934e8b59e4918eee55a 100644
+index ca6048323deaf626d4624e38c9ef493b514d285c..57afa86ec777c7b90507724d9d7a00ab1c26d337 100644
 --- a/compiler/drive_core/jobserver.blood
 +++ b/compiler/drive_core/jobserver.blood
 @@ -564,7 +564,9 @@ pub fn jobserver_open(gib_per_worker: u64) -> JobPool needs { std.os.Libc } {
@@ -183,7 +184,7 @@ index c138c7f4c9c22e1f3da34f01415a4e4cd6c5934a..1585fdf6f5077ce10a5153ff4dbfdd1b
      } else {
          libllvm_posix_open_first(path)
 diff --git a/std/os/fd.blood b/std/os/fd.blood
-index 666ed573e2db1a63825caf7007bc28a33faab943..12c478e4c7f1755ba589c7f5ff72a46f01a3c30e 100644
+index 3d89d3ce37736e8ee156b199ef2214564512d24f..58b2f15c5530aa3d2f9b14a32a8da8b7f3e47ada 100644
 --- a/std/os/fd.blood
 +++ b/std/os/fd.blood
 @@ -139,6 +139,7 @@ priv fn reject_nul(s: str) fails { std.os.Errno } {
@@ -235,10 +236,10 @@ index f4500067dd5bcafac527a16585aaa8f6c79772f5..49cd3244e4f6f29f3be230cbe7f627be
          })?
      } catch { std.os.Errno { .. } => false }
 diff --git a/std/perf.blood b/std/perf.blood
-index ffbe0b708cc1994e19e2c7cf25db1005acc6e18f..5030564e848ea272315e0a4653079eb0ad9fecae 100644
+index ff8df75d0a092d167d00116004cf59cb1e1384a5..4414b5d45c790c67b605735d39ad8c4080b2d345 100644
 --- a/std/perf.blood
 +++ b/std/perf.blood
-@@ -250,7 +250,7 @@ priv shareable extern service PerfSys {
+@@ -285,7 +285,7 @@ priv shareable extern service PerfSys {
      priv fn read_proc_status(fd: i32, mut buf: ProcStatusBuf, len: u64) -> i64 fails { std.os.Errno } = "read";
      priv fn close_fd(fd: i32) -> i32 = "close";
      priv fn getrusage(who: i32, mut out: CRusage) -> i32 = "getrusage";
@@ -247,7 +248,7 @@ index ffbe0b708cc1994e19e2c7cf25db1005acc6e18f..5030564e848ea272315e0a4653079eb0
      priv fn getpagesize() -> i32 = "getpagesize";
      priv fn dlsym(handle: u64, name: str) -> u64 = "dlsym";
      priv fn mmap(hint: u64, bytes: u64, prot: i32, flags: i32, fd: i32, off: u64) -> u64 = "mmap";
-@@ -619,7 +619,12 @@ pub fn std.perf.host_loadavg_1m() -> Option<f64> needs { std.os.Libc } {
+@@ -675,7 +675,12 @@ pub fn std.perf.host_loadavg_1m() -> Option<f64> needs { std.os.Libc } {
          return .None
      }
      let buf: CLoadAvg = CLoadAvg { vals: [0.0, 0.0, 0.0] }
@@ -262,7 +263,7 @@ index ffbe0b708cc1994e19e2c7cf25db1005acc6e18f..5030564e848ea272315e0a4653079eb0
      let v: f64 = buf.vals[0]
      if !(v >= 0.0) || v == 1.0 / 0.0 { return .None }
 diff --git a/std/sys/fs/os.blood b/std/sys/fs/os.blood
-index 3ff727002341a6d9481d0b094276fb153c60d347..5abbe8c30a1ff7ff678a26d26a7df12108ca7eab 100644
+index 7012a3f36b0de8da7c9db30a1f06bac4b561c9ed..73bc3f8a62054a39111c0f2b254711bee6cec0be 100644
 --- a/std/sys/fs/os.blood
 +++ b/std/sys/fs/os.blood
 @@ -23,10 +23,6 @@ pub shareable extern service std.sys.FsSys {
@@ -286,7 +287,7 @@ index 3ff727002341a6d9481d0b094276fb153c60d347..5abbe8c30a1ff7ff678a26d26a7df121
      if std.os.target() is .Windows {
          return std.os.from_raw(std.rt.win_open(path, flags, mode)?)
      };
-@@ -1260,7 +1259,7 @@ priv enum SparseSpanMode {
+@@ -1262,7 +1261,7 @@ priv enum SparseSpanMode {
      PreadPwrite,
  }
  
@@ -295,7 +296,7 @@ index 3ff727002341a6d9481d0b094276fb153c60d347..5abbe8c30a1ff7ff678a26d26a7df121
  priv fn copy_file_range_once(
      raw_in: i32,
      mut off_in: i64,
-@@ -1268,17 +1267,7 @@ priv fn copy_file_range_once(
+@@ -1270,17 +1269,7 @@ priv fn copy_file_range_once(
      mut off_out: i64,
      len: u64,
  ) -> u64 needs { std.os.Libc } fails { std.os.Errno } {

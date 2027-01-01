@@ -3,8 +3,8 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")" && pwd)
 version=$(<"$root/VERSION")
-commit=c3b7430d145ebedb7248e0b92a86780d14c8c211
-seed_sha=6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
+seed_sha=634709a5df3dcea0b6922ad6d48c426c92987f1457c4a13e678ab4915cf1ab
 repo=https://github.com/anomalyco/blood
 ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:?Set ANDROID_NDK_HOME}}
 export BLOOD_CC="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang"

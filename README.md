@@ -6,7 +6,7 @@ and runs directly in Termux without proot, a glibc loader, or a compatibility sh
 
 ## What this repo contains
 
-- `VERSION` — upstream Blood release to build (`v0.0.28`).
+- `VERSION` — upstream Blood release to build (`v0.0.30`).
 - `termux.patch` — source-level changes applied to that exact upstream tag.
 - `build.sh` — reproducible cross-build: clone upstream at the pinned commit, apply the patch,
   bootstrap from the official x86_64 release, build `android-arm64` with the NDK, verify the
@@ -41,13 +41,13 @@ pkg install blood
 blood --version
 ```
 
-Requirements: Android 9+ (API 28+), arm64 Termux, and Termux `clang` (`pkg install clang`).
+Requirements: Android 9+ (API 28+), arm64 Termux, and Termux `clang` 18+ (`pkg install clang`).
 About 500 MB free storage is recommended for the compiler and sealed std-store.
 
 ### Manual use from an archive
 
 ```bash
-tar -xJf blood-v0.0.28-android-arm64.tar.xz
+tar -xJf blood-v0.0.30-android-arm64.tar.xz
 (cd blood/share/std-src && ../../bin/blood build --std-store ../../bin/std-store)
 ./blood/bin/blood --version
 ```
@@ -69,7 +69,7 @@ bash build.sh
 Outputs:
 
 ```text
-dist/blood-v0.0.28-android-arm64.tar.xz
+dist/blood-v0.0.30-android-arm64.tar.xz
 dist/SHA256SUMS.txt
 ```
 
